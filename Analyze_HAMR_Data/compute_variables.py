@@ -2926,9 +2926,10 @@ class Slices(Load_Data):
         if max_nr  is None: max_nr  = max(self.nr)
         if max_nth is None: max_nth = max(self.nth)
         
-        # Determine upscale scaling factors
-        scale_x1 = int(max_nr  / q.shape[0])
-        scale_x2 = int(max_nth / q.shape[1])
+        # Determine upscale scaling factors. Round, since --r_max can leave
+        # extra outer radial zones (see r_trim in check_AMR)
+        scale_x1 = round(max_nr  / q.shape[0])
+        scale_x2 = round(max_nth / q.shape[1])
         
         if scale_x1 == 1 and scale_x2 == 1:
             return q
@@ -2948,20 +2949,28 @@ class Slices(Load_Data):
 
         current_nr, current_nth = q.shape
         
-        # Calculate scaling factors
-        scale_x1 = int(current_nr / min_nr)
-        scale_x2 = int(current_nth / min_nth)
-        
+        # Calculate scaling factors. Round, since --r_max can leave the
+        # target with extra outer radial zones (see r_trim in check_AMR)
+        scale_x1 = round(current_nr  / min_nr)
+        scale_x2 = round(current_nth / min_nth)
+
         # If already at the target shape or smaller, return as-is
         if scale_x1 <= 1 and scale_x2 <= 1:
             return q
-            
+
         # Vectorized block averaging via reshaping and taking the mean
         # Blocks of (target_rows, scale_x1, target_cols, scale_x2)
-        reshaped = q.reshape(min_nr, scale_x1, min_nth, scale_x2)
-        
+        nr_ds    = current_nr // scale_x1
+        reshaped = q[:nr_ds * scale_x1].reshape(nr_ds, scale_x1, min_nth, scale_x2)
+
         # Average across the spatial scaling axes (axes 1 and 3)
-        return reshaped.mean(axis=(1, 3))
+        q = reshaped.mean(axis=(1, 3))
+
+        # Pad any outer radial zones clipped by r_trim with the last zone
+        if nr_ds < min_nr:
+            q = np.concatenate([q, np.repeat(q[-1:], min_nr - nr_ds, axis=0)])
+
+        return q[:min_nr]
  
     def update_slices(self, averages_dir, fnums, slices, **kwargs):
         """
